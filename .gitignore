@@ -1,0 +1,25 @@
+# SSH keys - never commit private keys
+ssh_keys/assignment8
+ssh_keys/*.pem
+
+# AWS credentials - never commit
+.env
+*.env
+credentials.txt
+aws-credentials*
+
+# Terraform state and lock files
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfstate.lock.info
+.terraform.lock.hcl
+
+# Terraform variables that may contain secrets
+terraform.tfvars
+
+# Packer cache
+packer_cache/
+
+# macOS
+.DS_Store
