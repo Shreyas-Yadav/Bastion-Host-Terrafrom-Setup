@@ -70,13 +70,14 @@ module "bastion" {
 module "private_instances" {
   source = "./modules/private_instances"
 
-  vpc_id                    = module.vpc.vpc_id
-  private_subnet_id         = module.vpc.private_subnet_id
-  ami_id                    = data.aws_ami.packer_ami.id
-  instance_count            = var.private_instance_count
-  instance_type             = var.private_instance_type
-  key_pair_name             = var.key_pair_name
-  bastion_security_group_id = module.bastion.bastion_security_group_id
+  vpc_id                       = module.vpc.vpc_id
+  private_subnet_id            = module.vpc.private_subnet_id
+  ami_id                       = data.aws_ami.packer_ami.id
+  instance_count               = var.private_instance_count
+  instance_type                = var.private_instance_type
+  key_pair_name                = var.key_pair_name
+  bastion_security_group_id    = module.bastion.bastion_security_group_id
+  monitoring_security_group_id = aws_security_group.monitoring_sg.id
 
   depends_on = [aws_key_pair.assignment8]
 }

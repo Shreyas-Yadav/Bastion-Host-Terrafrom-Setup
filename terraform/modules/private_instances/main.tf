@@ -11,6 +11,14 @@ resource "aws_security_group" "private_sg" {
     security_groups = [var.bastion_security_group_id]
   }
 
+  ingress {
+    description     = "Allow Prometheus to scrape node_exporter"
+    from_port       = 9100
+    to_port         = 9100
+    protocol        = "tcp"
+    security_groups = [var.monitoring_security_group_id]
+  }
+
   egress {
     from_port   = 0
     to_port     = 0

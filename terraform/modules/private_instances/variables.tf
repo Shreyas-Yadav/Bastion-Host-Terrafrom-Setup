@@ -29,3 +29,8 @@ variable "bastion_security_group_id" {
   type        = string
   description = "Security group ID of the bastion host (used to allow SSH from bastion)"
 }
+
+variable "monitoring_security_group_id" {
+  type        = string
+  description = "Security group ID of the monitoring instance (allowed to scrape node_exporter on port 9100)"
+}

@@ -22,3 +22,8 @@ output "my_detected_ip" {
   description = "Your public IP detected automatically (used for bastion SG)"
   value       = local.my_ip_cidr
 }
+
+output "ssh_tunnel_command" {
+  description = "Run this to open SSH tunnels to Prometheus (localhost:9090) and Grafana (localhost:3000)"
+  value       = "ssh -i ../ssh_keys/assignment8 -o 'ProxyCommand ssh -i ../ssh_keys/assignment8 -W %h:%p ec2-user@${module.bastion.bastion_public_ip}' -L 9090:${aws_instance.monitoring.private_ip}:9090 -L 3000:${aws_instance.monitoring.private_ip}:3000 ec2-user@${aws_instance.monitoring.private_ip}"
+}

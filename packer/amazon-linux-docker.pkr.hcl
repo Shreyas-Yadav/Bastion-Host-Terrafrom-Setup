@@ -71,4 +71,28 @@ build {
       "chown -R ec2-user:ec2-user /home/ec2-user/.ssh",
     ]
   }
+
+  # Step 4: Install and enable Node Exporter (exposes host metrics on port 9100 for Prometheus)
+  provisioner "shell" {
+    inline = [
+      "cd /tmp",
+      "curl -LO https://github.com/prometheus/node_exporter/releases/download/v1.8.2/node_exporter-1.8.2.linux-amd64.tar.gz",
+      "tar xzf node_exporter-1.8.2.linux-amd64.tar.gz",
+      "sudo mv node_exporter-1.8.2.linux-amd64/node_exporter /usr/local/bin/node_exporter",
+      "sudo useradd -rs /bin/false node_exporter || true",
+      "sudo bash -c 'cat > /etc/systemd/system/node_exporter.service << EOF\n[Unit]\nDescription=Prometheus Node Exporter\nAfter=network.target\n\n[Service]\nUser=node_exporter\nExecStart=/usr/local/bin/node_exporter\nRestart=always\n\n[Install]\nWantedBy=multi-user.target\nEOF'",
+      "sudo systemctl daemon-reload",
+      "sudo systemctl enable node_exporter",
+      "sudo systemctl start node_exporter",
+    ]
+  }
+
+  # Step 5: Pre-pull Docker images so user_data never needs internet access at boot
+  provisioner "shell" {
+    inline = [
+      "sudo docker pull prom/prometheus:latest",
+      "sudo docker pull grafana/grafana:latest",
+      "sudo docker pull quay.io/prometheus/node-exporter:latest",
+    ]
+  }
 }
