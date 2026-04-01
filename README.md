@@ -1,12 +1,13 @@
-# Assignment #8 - Packer & Terraform
+# Assignment #9 - Packer, Terraform & Prometheus/Grafana Monitoring
 
-Custom AWS AMI built with Packer, provisioned with Terraform using modules.
+Custom AWS AMI built with Packer, provisioned with Terraform using modules. Assignment 9 adds a monitoring stack (Prometheus + Grafana) deployed on a dedicated EC2 instance to collect and visualize metrics from all private instances.
 
 ## Architecture
 
 - **VPC**: 10.0.0.0/16 with public (10.0.1.0/24) and private (10.0.2.0/24) subnets
 - **Bastion host**: Amazon Linux 2 in public subnet, SSH allowed only from your IP
-- **6 private EC2 instances**: Custom AMI (Amazon Linux 2 + Docker) in private subnet
+- **6 private EC2 instances**: Custom AMI (Amazon Linux 2 + Docker + node_exporter) in private subnet
+- **Monitoring instance**: Custom AMI running Prometheus + Grafana as Docker containers in private subnet
 - **NAT Gateway**: Allows private instances to reach the internet (outbound only)
 
 ```
@@ -22,7 +23,8 @@ Public Subnet (10.0.1.0/24)
          │
          ▼
 Private Subnet (10.0.2.0/24)
-  └── 6 EC2 Instances (Packer AMI with Docker)
+  ├── 6 EC2 Instances (Packer AMI with Docker + node_exporter)
+  └── Monitoring Instance (Prometheus :9090 + Grafana :3000)
 ```
 
 ## Prerequisites
@@ -60,6 +62,8 @@ ssh-keygen -t ed25519 -f ssh_keys/assignment8 -N "" -C "assignment8@devops"
 
 ## Step 2: Build AMI with Packer
 
+The Packer AMI includes Amazon Linux 2 with Docker and **node_exporter** pre-installed. node_exporter is a Prometheus agent that exposes CPU, memory, disk, and network metrics on port 9100 — this is how Prometheus scrapes data from each private instance.
+
 ```bash
 cd packer
 packer init amazon-linux-docker.pkr.hcl
@@ -68,15 +72,15 @@ packer build amazon-linux-docker.pkr.hcl   # uses AWS_* env vars set above
 cd ..
 ```
 
-This takes ~5-8 minutes. Packer will print the AMI ID when done.
-
 ### Packer-built AMI in AWS Console
 
-The resulting AMI (`amazon-linux-docker-*`) is visible in EC2 → AMIs. It contains Amazon Linux 2 with Docker installed and your SSH public key baked in.
+The resulting AMI (`amazon-linux-docker-*`) is visible in EC2 → AMIs. It contains Amazon Linux 2 with Docker installed, node_exporter configured as a systemd service, and your SSH public key baked in.
 
-![Packer AMI](screenshots/1-packer-ami.png)
+![Packer AMI](screenshots-a9/1-packer-build.png)
 
 ## Step 3: Deploy Infrastructure with Terraform
+
+`monitoring.tf` is included in the Terraform config and automatically provisions the monitoring EC2 instance alongside the 6 private instances.
 
 ```bash
 cd terraform
@@ -85,22 +89,26 @@ terraform plan
 terraform apply
 ```
 
-
 ### Terraform Outputs
 
-After `terraform apply` completes, outputs show the bastion's public IP, all 6 private instance IPs, VPC ID, and the Packer AMI ID that was auto-discovered.
+After `terraform apply` completes, outputs include:
+- `bastion_public_ip` — public IP of the bastion host
+- `private_instance_private_ips` — list of all 6 private instance IPs
+- `monitoring_instance_ip` — private IP of the Prometheus/Grafana instance
+- `ssh_tunnel_command` — pre-built SSH command to forward Prometheus (9090) and Grafana (3000) ports locally
+- `vpc_id`, `packer_ami_id`, `my_detected_ip`
 
-![Terraform Output](screenshots/2-terraform-output.png)
+![Terraform Output](screenshots-a9/2-terraform-output.png)
 
 ## Step 4: Verify EC2 Instances
 
-All 7 instances are visible in the AWS Console. The terminated instance is the temporary one Packer used to build the AMI — it is automatically cleaned up after the snapshot is taken.
+All 8 instances are visible in the AWS Console:
+- **1 terminated**: Packer's temporary build instance (automatically cleaned up)
+- **1 running with public IP**: Bastion host in public subnet
+- **6 running (no public IP)**: Private instances using the Packer AMI
+- **1 running (no public IP)**: Monitoring instance (Prometheus + Grafana)
 
-![EC2 Instances](screenshots/3-ec2-instances.png)
-
-- **Terminated**: Packer's temporary build instance (automatically cleaned up)
-- **Running with public IP**: Bastion host in public subnet
-- **6 Running (no public IP)**: Private instances in private subnet using the Packer AMI
+![EC2 Instances](screenshots-a9/3-ec2-instances.png)
 
 ## Step 5: Bastion Security Group
 
@@ -132,9 +140,76 @@ The `-A` flag forwards your SSH agent to the bastion, so when you SSH from the b
 The screenshot below shows the full connection chain:
 1. SSH into the bastion host from the local machine
 2. SSH from the bastion into a private instance (`10.0.2.x`)
-3. `docker --version` confirms Docker 25.0.14 is installed and working
+3. `docker --version` confirms Docker is installed and working
 
 ![SSH and Docker Verification](screenshots/5-ssh-docker-verify.png)
+
+---
+
+## Assignment 9: Prometheus & Grafana Monitoring
+
+### How It Works
+
+The monitoring instance runs two Docker containers on a shared `monitoring` network:
+- **Prometheus** (`prom/prometheus:latest`) on port 9090 — scrapes node_exporter metrics from all 6 private instances and itself every 15 seconds
+- **Grafana** (`grafana/grafana:latest`) on port 3000 — pre-provisioned with a Prometheus datasource and a dashboard showing CPU and memory utilization per instance
+
+The private instances expose metrics via **node_exporter** on port 9100 (systemd service). The monitoring security group grants the monitoring instance access to port 9100 on all private instances.
+
+### Step 6: Open SSH Tunnel to Monitoring Instance
+
+The monitoring instance has no public IP. Use the SSH tunnel command from Terraform outputs to forward ports locally:
+
+```bash
+# Copy the ssh_tunnel_command from terraform output, or run manually:
+ssh -i ssh_keys/assignment8 \
+    -L 9090:<MONITORING_IP>:9090 \
+    -L 3000:<MONITORING_IP>:3000 \
+    -N ec2-user@<BASTION_PUBLIC_IP>
+```
+
+The `-N` flag keeps the tunnel open without running a remote command. Leave this terminal running while you access the UIs.
+
+### Step 7: Verify Prometheus Targets
+
+With the tunnel open, navigate to:
+
+```
+http://localhost:9090/targets
+```
+
+You should see **7 targets all in state UP**:
+- 6 private instances (`10.0.2.x:9100`)
+- 1 monitoring instance (itself, via the `node` job)
+
+![Prometheus Targets](screenshots-a9/4-prometheus-targets.png)
+
+### Step 8: View Grafana Dashboard
+
+Navigate to:
+
+```
+http://localhost:3000
+```
+
+Login with:
+- **Username**: `admin`
+- **Password**: `admin`
+
+The "EC2 Instance Monitoring" dashboard is pre-provisioned and loads automatically. Go to **Dashboards → Browse → EC2 Instance Monitoring**.
+
+#### CPU Utilization Panel
+
+Shows real-time CPU usage (%) for each EC2 instance as a time series. Uses the query:
+```
+100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
+```
+
+![Grafana Dashboard](screenshots-a9/5-grafana-dashboard.png)
+
+The dashboard shows both CPU and Memory Utilization % per instance as time series panels.
+
+---
 
 ## Cleanup
 
