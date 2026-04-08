@@ -1,11 +1,16 @@
-output "bastion_public_ip" {
-  description = "Public IP of the bastion host - SSH to this"
-  value       = module.bastion.bastion_public_ip
+output "ansible_controller_public_ip" {
+  description = "Public IP of the Ansible Controller - SSH to this"
+  value       = module.ansible_controller.public_ip
 }
 
-output "private_instance_private_ips" {
-  description = "Private IPs of the 6 EC2 instances"
-  value       = module.private_instances.private_ips
+output "ubuntu_instance_private_ips" {
+  description = "Private IPs of the 3 Ubuntu EC2 instances"
+  value       = [for k, v in module.ubuntu_instances : v.private_ip]
+}
+
+output "amazon_instance_private_ips" {
+  description = "Private IPs of the 3 Amazon Linux EC2 instances"
+  value       = [for k, v in module.amazon_instances : v.private_ip]
 }
 
 output "vpc_id" {
@@ -13,12 +18,12 @@ output "vpc_id" {
   value       = module.vpc.vpc_id
 }
 
-output "packer_ami_id" {
-  description = "AMI ID built by Packer that the private instances use"
-  value       = data.aws_ami.packer_ami.id
+output "ubuntu_ami_id" {
+  description = "Ubuntu 22.04 LTS AMI ID (auto-discovered)"
+  value       = data.aws_ami.ubuntu_2204.id
 }
 
 output "my_detected_ip" {
-  description = "Your public IP detected automatically (used for bastion SG)"
+  description = "Your public IP detected automatically"
   value       = local.my_ip_cidr
 }

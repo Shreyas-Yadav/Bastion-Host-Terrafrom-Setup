@@ -1,6 +1,6 @@
 variable "aws_region" {
   type    = string
-  default = "us-west-2"
+  default = "us-east-1"
 }
 
 variable "vpc_cidr" {
@@ -20,7 +20,7 @@ variable "private_subnet_cidr" {
 
 variable "availability_zone" {
   type    = string
-  default = "us-west-2a"
+  default = "us-east-1a"
 }
 
 variable "bastion_instance_type" {
@@ -31,11 +31,6 @@ variable "bastion_instance_type" {
 variable "private_instance_type" {
   type    = string
   default = "t2.micro"
-}
-
-variable "private_instance_count" {
-  type    = number
-  default = 6
 }
 
 variable "key_pair_name" {

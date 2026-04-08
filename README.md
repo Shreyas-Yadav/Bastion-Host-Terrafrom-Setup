@@ -1,12 +1,13 @@
-# Assignment #8 - Packer & Terraform
+# Assignment #11 - Multi-OS EC2 Configuration with Ansible
 
-Custom AWS AMI built with Packer, provisioned with Terraform using modules.
+Multi-OS AWS infrastructure provisioned with Terraform (using `terraform-aws-modules`) and configured with Ansible.
 
 ## Architecture
 
 - **VPC**: 10.0.0.0/16 with public (10.0.1.0/24) and private (10.0.2.0/24) subnets
-- **Bastion host**: Amazon Linux 2 in public subnet, SSH allowed only from your IP
-- **6 private EC2 instances**: Custom AMI (Amazon Linux 2 + Docker) in private subnet
+- **Ansible Controller**: Amazon Linux 2 in public subnet, SSH allowed only from your IP. Ansible is installed automatically via `user_data`.
+- **3 Ubuntu 22.04 instances**: Private subnet, tagged `OS: ubuntu`
+- **3 Amazon Linux 2023 instances**: Private subnet, tagged `OS: amazon`
 - **NAT Gateway**: Allows private instances to reach the internet (outbound only)
 
 ```
@@ -17,36 +18,43 @@ Internet Gateway
     │
     ▼
 Public Subnet (10.0.1.0/24)
-  ├── Bastion Host (public IP)
+  ├── Ansible Controller (public IP, Amazon Linux 2)
   └── NAT Gateway (Elastic IP)
          │
          ▼
 Private Subnet (10.0.2.0/24)
-  └── 6 EC2 Instances (Packer AMI with Docker)
+  ├── 3 Ubuntu 22.04 instances      (OS: ubuntu)
+  └── 3 Amazon Linux 2023 instances (OS: amazon)
 ```
+
+## Terraform Modules Used
+
+All infrastructure uses community modules from `terraform-aws-modules`:
+
+| Module | Source | Purpose |
+|--------|--------|---------|
+| VPC | `terraform-aws-modules/vpc/aws` | VPC, subnets, IGW, NAT Gateway, route tables |
+| Security Groups | `terraform-aws-modules/security-group/aws` | Controller SG + private instances SG |
+| EC2 Instances | `terraform-aws-modules/ec2-instance/aws` | Controller + Ubuntu × 3 + Amazon Linux × 3 |
 
 ## Prerequisites
 
 ```bash
-brew install packer terraform
+brew install terraform ansible
 ```
 
-## AWS Builder Account Credentials
+## AWS Credentials
 
-Builder/lab accounts use **temporary credentials** (access key + secret + session token). Export them as environment variables before running any Packer or Terraform command — both tools pick them up automatically.
+Builder/lab accounts use **temporary credentials**. Export before running any command:
 
 ```bash
 export AWS_ACCESS_KEY_ID="your-access-key-id"
 export AWS_SECRET_ACCESS_KEY="your-secret-access-key"
 export AWS_SESSION_TOKEN="your-session-token"
-export AWS_DEFAULT_REGION="us-west-2"
+export AWS_DEFAULT_REGION="us-east-1"
 ```
 
-> **Tip:** Your builder console usually has a button like "Copy credentials" or "AWS CLI credentials" that gives you these three lines pre-filled. Paste them directly into your terminal.
->
-> **Session tokens expire** (typically every 1-4 hours). If you get `InvalidClientTokenId` or `ExpiredTokenException` errors, just re-export fresh credentials from the builder console and re-run the command.
-
-Verify it works:
+Verify:
 ```bash
 aws sts get-caller-identity
 ```
@@ -58,25 +66,7 @@ mkdir -p ssh_keys
 ssh-keygen -t ed25519 -f ssh_keys/assignment8 -N "" -C "assignment8@devops"
 ```
 
-## Step 2: Build AMI with Packer
-
-```bash
-cd packer
-packer init amazon-linux-docker.pkr.hcl
-packer validate amazon-linux-docker.pkr.hcl
-packer build amazon-linux-docker.pkr.hcl   # uses AWS_* env vars set above
-cd ..
-```
-
-This takes ~5-8 minutes. Packer will print the AMI ID when done.
-
-### Packer-built AMI in AWS Console
-
-The resulting AMI (`amazon-linux-docker-*`) is visible in EC2 → AMIs. It contains Amazon Linux 2 with Docker installed and your SSH public key baked in.
-
-![Packer AMI](screenshots/1-packer-ami.png)
-
-## Step 3: Deploy Infrastructure with Terraform
+## Step 2: Deploy Infrastructure with Terraform
 
 ```bash
 cd terraform
@@ -85,56 +75,84 @@ terraform plan
 terraform apply
 ```
 
-
-### Terraform Outputs
-
-After `terraform apply` completes, outputs show the bastion's public IP, all 6 private instance IPs, VPC ID, and the Packer AMI ID that was auto-discovered.
-
-![Terraform Output](screenshots/2-terraform-output.png)
-
-## Step 4: Verify EC2 Instances
-
-All 7 instances are visible in the AWS Console. The terminated instance is the temporary one Packer used to build the AMI — it is automatically cleaned up after the snapshot is taken.
-
-![EC2 Instances](screenshots/3-ec2-instances.png)
-
-- **Terminated**: Packer's temporary build instance (automatically cleaned up)
-- **Running with public IP**: Bastion host in public subnet
-- **6 Running (no public IP)**: Private instances in private subnet using the Packer AMI
-
-## Step 5: Bastion Security Group
-
-The bastion's security group allows SSH (port 22) **only from your IP address**. No other source can reach it.
-
-![Bastion Security Group](screenshots/4-bastion-security-group.png)
-
-## Connecting to Private Instances
-
-Private instances are not directly reachable from the internet. Use SSH agent forwarding through the bastion.
-
-### How to connect
+After apply, note the outputs:
 
 ```bash
-# Add key to SSH agent
-ssh-add ssh_keys/assignment8
-
-# SSH to bastion with agent forwarding (-A flag)
-ssh -A -i ssh_keys/assignment8 ec2-user@<BASTION_PUBLIC_IP>
-
-# From inside the bastion, SSH to any private instance
-ssh ec2-user@<PRIVATE_INSTANCE_IP>
+terraform output
 ```
 
-The `-A` flag forwards your SSH agent to the bastion, so when you SSH from the bastion to a private instance, it uses your local private key without needing to copy it to the bastion.
+Key outputs:
+- `ansible_controller_public_ip` — SSH into this
+- `ubuntu_instance_private_ips` — 3 private IPs
+- `amazon_instance_private_ips` — 3 private IPs
 
-### SSH to bastion → private instance → Docker verified
+## Step 3: Configure Ansible Inventory
 
-The screenshot below shows the full connection chain:
-1. SSH into the bastion host from the local machine
-2. SSH from the bastion into a private instance (`10.0.2.x`)
-3. `docker --version` confirms Docker 25.0.14 is installed and working
+Edit `ansible/inventory/hosts.ini` and replace the placeholder values with the IPs from `terraform output`:
 
-![SSH and Docker Verification](screenshots/5-ssh-docker-verify.png)
+```ini
+[ubuntu]
+ubuntu-1 ansible_host=<UBUNTU_IP_1> ansible_user=ubuntu
+ubuntu-2 ansible_host=<UBUNTU_IP_2> ansible_user=ubuntu
+ubuntu-3 ansible_host=<UBUNTU_IP_3> ansible_user=ubuntu
+
+[amazon]
+amazon-1 ansible_host=<AMAZON_IP_1> ansible_user=ec2-user
+amazon-2 ansible_host=<AMAZON_IP_2> ansible_user=ec2-user
+amazon-3 ansible_host=<AMAZON_IP_3> ansible_user=ec2-user
+
+[all:vars]
+ansible_ssh_private_key_file=../ssh_keys/assignment8
+ansible_ssh_common_args='-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ForwardAgent=yes -o ProxyCommand="ssh -W %h:%p -A -i ../ssh_keys/assignment8 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ec2-user@<CONTROLLER_PUBLIC_IP>"'
+```
+
+## Step 4: Run Ansible Playbook
+
+```bash
+# Add key to SSH agent (required for ProxyCommand through the controller)
+ssh-add ssh_keys/assignment8
+
+cd ansible
+
+# Verify all 6 hosts are reachable
+ansible all -m ping -i inventory/hosts.ini
+
+# Run the full playbook
+ansible-playbook playbooks/site.yml -i inventory/hosts.ini
+```
+
+### What the playbook does
+
+**Ubuntu instances** (`apt`):
+1. Update apt cache and upgrade all packages
+2. Install Docker (`docker.io`)
+3. Add `ubuntu` user to the `docker` group
+4. Ensure Docker service is started and enabled
+5. Report Docker version and disk usage
+
+**Amazon Linux 2023 instances** (`dnf`):
+1. Update all packages
+2. Install Docker
+3. Add `ec2-user` to the `docker` group
+4. Ensure Docker service is started and enabled
+5. Report Docker version and disk usage
+
+## Connecting Manually
+
+Private instances are not directly reachable from the internet. Use the controller as a jump host:
+
+```bash
+ssh-add ssh_keys/assignment8
+
+# SSH to controller
+ssh -A ec2-user@<CONTROLLER_PUBLIC_IP>
+
+# From controller to a private Ubuntu instance
+ssh ubuntu@<UBUNTU_PRIVATE_IP>
+
+# From controller to a private Amazon Linux instance
+ssh ec2-user@<AMAZON_PRIVATE_IP>
+```
 
 ## Cleanup
 

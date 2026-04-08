@@ -1,0 +1,92 @@
+---
+# ── Ubuntu instances ──────────────────────────────────────────────────────────
+- name: Configure Ubuntu instances
+  hosts: ubuntu
+  become: true
+
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Upgrade all packages
+      apt:
+        upgrade: dist
+
+    - name: Install Docker
+      apt:
+        name: docker.io
+        state: latest
+
+    - name: Add ubuntu user to docker group
+      user:
+        name: ubuntu
+        groups: docker
+        append: true
+
+    - name: Start and enable Docker service
+      service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Report Docker version
+      command: docker --version
+      register: docker_version
+
+    - name: Show Docker version
+      debug:
+        msg: "{{ inventory_hostname }} - {{ docker_version.stdout }}"
+
+    - name: Report disk usage
+      command: df -h
+      register: disk_usage
+
+    - name: Show disk usage
+      debug:
+        msg: "{{ inventory_hostname }} disk usage:\n{{ disk_usage.stdout }}"
+
+# ── Amazon Linux instances ────────────────────────────────────────────────────
+- name: Configure Amazon Linux instances
+  hosts: amazon
+  become: true
+
+  tasks:
+    - name: Update all packages
+      dnf:
+        name: "*"
+        state: latest
+
+    - name: Install Docker
+      dnf:
+        name: docker
+        state: latest
+
+    - name: Add ec2-user to docker group
+      user:
+        name: ec2-user
+        groups: docker
+        append: true
+
+    - name: Start and enable Docker service
+      service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Report Docker version
+      command: docker --version
+      register: docker_version
+
+    - name: Show Docker version
+      debug:
+        msg: "{{ inventory_hostname }} - {{ docker_version.stdout }}"
+
+    - name: Report disk usage
+      command: df -h
+      register: disk_usage
+
+    - name: Show disk usage
+      debug:
+        msg: "{{ inventory_hostname }} disk usage:\n{{ disk_usage.stdout }}"
